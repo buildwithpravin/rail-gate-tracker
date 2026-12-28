@@ -9,14 +9,17 @@
     :root { --bg: #0a1428; --card: #12213d; --text: #f4f7fb; --muted: #9fb0cc; --accent: #f5b700; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
-    header { padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #22355c; }
+    header { padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #22355c; flex-wrap: wrap; }
     h1 { margin: 0; font-size: 1.05rem; }
-    .controls { display: flex; gap: 8px; align-items: center; }
+    .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     select, button { border: 0; border-radius: 8px; padding: 9px 11px; font-weight: 600; cursor: pointer; }
     select { background: #1d335c; color: var(--text); }
     .btn-primary { background: var(--accent); color: #0a1428; }
-    #map { height: 44vh; width: 100%; }
+    .btn-secondary { background: #1d335c; color: var(--text); }
+    #map { height: 46vh; width: 100%; }
     .panel { padding: 14px; display: grid; gap: 12px; }
+    .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .toggle { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
     .gate { background: var(--card); border: 1px solid #243963; border-radius: 12px; padding: 12px; }
     .gate-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
     .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; text-transform: uppercase; font-weight: 700; }
@@ -40,16 +43,23 @@
         <option value="25000" selected>25 km</option>
         <option value="50000">50 km</option>
       </select>
-      <button id="locate-btn" class="btn-primary">Use My GPS</button>
+      <button id="search-area-btn" class="btn-secondary">Search Area</button>
+      <button id="locate-btn" class="btn-primary">My GPS</button>
     </div>
   </header>
 
   <div id="map"></div>
 
   <div class="panel">
-    <div id="status-msg">Tap "Use My GPS" to load nearby gates.</div>
+    <div class="bar">
+      <div id="status-msg">Pan map or tap "Search Area" to inspect gates.</div>
+      <label class="toggle">
+        <input type="checkbox" id="auto-search" checked />
+        Auto-search on move
+      </label>
+    </div>
     <div id="gates-list"></div>
-    <div class="safety">Crowdsourced status only (300 m geofence). Always obey physical railway signals, sirens, and gatekeepers.</div>
+    <div class="safety">Crowdsourced status only (geofence disabled for testing). Always obey physical railway signals, sirens, and gatekeepers.</div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -67,12 +77,14 @@
     }).addTo(map);
 
     const markersLayer = L.layerGroup().addTo(map);
-    let userMarker = null;
-    let userCoords = null;
+    let pinMarker = null;
+    let activeCoords = map.getCenter();
+    let moveTimer = null;
 
     const statusMsg = document.getElementById('status-msg');
     const gatesList = document.getElementById('gates-list');
     const radiusSelect = document.getElementById('radius-select');
+    const autoSearch = document.getElementById('auto-search');
 
     function setMsg(text) { statusMsg.textContent = text; }
 
@@ -90,9 +102,22 @@
       return '#94a3b8';
     }
 
+    function setReferencePin(lat, lng, label) {
+      activeCoords = { lat, lng };
+      if (pinMarker) map.removeLayer(pinMarker);
+      pinMarker = L.circleMarker([lat, lng], {
+        radius: 7,
+        weight: 2,
+        color: '#ffffff',
+        fillColor: '#38bdf8',
+        fillOpacity: 1
+      }).bindPopup(label).addTo(map);
+    }
+
     async function loadGates(lat, lng) {
       const radiusM = Number(radiusSelect.value);
-      setMsg('Loading nearby gates...');
+      activeCoords = { lat, lng };
+      setMsg('Loading gates around selected location...');
 
       const { data, error } = await supabase.rpc('get_nearby_gates', {
         user_lat: lat,
@@ -106,7 +131,7 @@
       gatesList.innerHTML = '';
 
       if (!data || data.length === 0) {
-        setMsg(`No gates found within ${radiusM / 1000} km.`);
+        setMsg(`No gates found within ${radiusM / 1000} km of (${lat.toFixed(4)}, ${lng.toFixed(4)}).`);
         return;
       }
 
@@ -118,10 +143,9 @@
           fillColor: badgeColor(g.status),
           fillOpacity: 0.75
         })
-          .bindPopup(`<b>${g.name}</b><br>Status: ${g.status}<br>${(g.distance_m / 1000).toFixed(2)} km away`)
+          .bindPopup(`<b>${g.name}</b><br>Status: ${g.status}<br>${(g.distance_m / 1000).toFixed(2)} km from pin`)
           .addTo(markersLayer);
 
-        const withinRange = g.distance_m <= 300;
         const card = document.createElement('div');
         card.className = 'gate';
         card.innerHTML = `
@@ -129,13 +153,12 @@
             <strong>${g.name}</strong>
             <span class="badge ${g.status}">${g.status}</span>
           </div>
-          <div class="meta">${g.line_info || 'Rail line'} · ${(g.distance_m / 1000).toFixed(2)} km away · ${timeAgo(g.updated_at)}</div>
+          <div class="meta">${g.line_info || 'Rail line'} · ${(g.distance_m / 1000).toFixed(2)} km from pin · ${timeAgo(g.updated_at)}</div>
           <div class="actions">
             <button data-state="open">Open</button>
             <button data-state="closing">Closing</button>
             <button data-state="closed">Closed</button>
           </div>
-          ${withinRange ? '' : '<div class="meta">Reporting requires being within 300 m of the gate.</div>'}
         `;
 
         card.querySelectorAll('button[data-state]').forEach((btn) => {
@@ -149,55 +172,62 @@
     }
 
     async function submitReport(gateId, state) {
-      if (!userCoords) return setMsg('Tap "Use My GPS" first to verify your 300 m range.');
       setMsg(`Submitting "${state}"...`);
-
       const { data, error } = await supabase.rpc('submit_gate_report', {
         p_gate_id: gateId,
         p_state: state,
-        p_lat: userCoords.lat,
-        p_lng: userCoords.lng
+        p_lat: activeCoords.lat,
+        p_lng: activeCoords.lng
       });
 
       if (error) return setMsg(`Report error: ${error.message}`);
       if (!data?.ok) return setMsg(data?.error || 'Could not submit report.');
 
-      setMsg(`Updated to ${state} (${data.distance_m} m from gate).`);
-      await loadGates(userCoords.lat, userCoords.lng);
+      setMsg(`Updated to ${state}.`);
+      await loadGates(activeCoords.lat, activeCoords.lng);
     }
 
-    function requestGps() {
+    function searchMapCenter() {
+      const c = map.getCenter();
+      setReferencePin(c.lat, c.lng, 'Map search center');
+      loadGates(c.lat, c.lng);
+    }
+
+    map.on('click', (e) => {
+      setReferencePin(e.latlng.lat, e.latlng.lng, 'Selected location');
+      loadGates(e.latlng.lat, e.latlng.lng);
+    });
+
+    map.on('moveend', () => {
+      if (!autoSearch.checked) return;
+      clearTimeout(moveTimer);
+      moveTimer = setTimeout(searchMapCenter, 350);
+    });
+
+    document.getElementById('search-area-btn').addEventListener('click', searchMapCenter);
+    radiusSelect.addEventListener('change', () => loadGates(activeCoords.lat, activeCoords.lng));
+
+    document.getElementById('locate-btn').addEventListener('click', () => {
       if (!navigator.geolocation) return setMsg('Geolocation not supported on this browser.');
       setMsg('Getting GPS fix...');
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
-          userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-          if (userMarker) map.removeLayer(userMarker);
-          userMarker = L.circleMarker([userCoords.lat, userCoords.lng], {
-            radius: 7,
-            weight: 2,
-            color: '#ffffff',
-            fillColor: '#38bdf8',
-            fillOpacity: 1
-          }).bindPopup('You are here').addTo(map);
-
-          map.setView([userCoords.lat, userCoords.lng], 13);
-          await loadGates(userCoords.lat, userCoords.lng);
+          const { latitude, longitude } = pos.coords;
+          setReferencePin(latitude, longitude, 'My GPS location');
+          map.setView([latitude, longitude], 13);
+          await loadGates(latitude, longitude);
         },
         (err) => setMsg(`GPS error: ${err.message}`),
         { enableHighAccuracy: true, timeout: 10000 }
       );
-    }
-
-    document.getElementById('locate-btn').addEventListener('click', requestGps);
-    radiusSelect.addEventListener('change', () => {
-      if (userCoords) loadGates(userCoords.lat, userCoords.lng);
     });
+
+    searchMapCenter();
 
     supabase
       .channel('gates-live')
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'gates' }, () => {
-        if (userCoords) loadGates(userCoords.lat, userCoords.lng);
+        loadGates(activeCoords.lat, activeCoords.lng);
       })
       .subscribe();
   </script>
