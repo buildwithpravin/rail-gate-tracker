@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rail Gate Tracker</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root { --bg: #0a1428; --card: #12213d; --text: #f4f7fb; --muted: #9fb0cc; --accent: #f5b700; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #22355c; }
+    h1 { margin: 0; font-size: 1.05rem; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    select, button { border: 0; border-radius: 8px; padding: 9px 11px; font-weight: 600; cursor: pointer; }
+    select { background: #1d335c; color: var(--text); }
+    .btn-primary { background: var(--accent); color: #0a1428; }
+    #map { height: 44vh; width: 100%; }
+    .panel { padding: 14px; display: grid; gap: 12px; }
+    .gate { background: var(--card); border: 1px solid #243963; border-radius: 12px; padding: 12px; }
+    .gate-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; text-transform: uppercase; font-weight: 700; }
+    .open { background: #14532d; color: #bbf7d0; }
+    .closing { background: #78350f; color: #fde68a; }
+    .closed { background: #7f1d1d; color: #fecaca; }
+    .unknown { background: #334155; color: #e2e8f0; }
+    .meta { color: var(--muted); font-size: 0.84rem; margin-top: 4px; }
+    .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    .actions button { background: #1d335c; color: var(--text); }
+    #status-msg { font-size: 0.88rem; color: var(--accent); min-height: 1.2em; }
+    .safety { color: var(--muted); font-size: 0.78rem; border-top: 1px solid #22355c; padding-top: 10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Rail Gate Tracker</h1>
+    <div class="controls">
+      <select id="radius-select" aria-label="Search radius">
+        <option value="10000">10 km</option>
+        <option value="25000" selected>25 km</option>
+        <option value="50000">50 km</option>
+      </select>
+      <button id="locate-btn" class="btn-primary">Use My GPS</button>
+    </div>
+  </header>
+
+  <div id="map"></div>
+
+  <div class="panel">
+    <div id="status-msg">Tap "Use My GPS" to load nearby gates.</div>
+    <div id="gates-list"></div>
+    <div class="safety">Crowdsourced status only (300 m geofence). Always obey physical railway signals, sirens, and gatekeepers.</div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+    const SUPABASE_URL = 'https://mrhlwklbnayftahdyxmj.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_TKRtCn5psHe63EHALOfIyA_fEkdbszE';
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const map = L.map('map').setView([10.64, 76.12], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    const markersLayer = L.layerGroup().addTo(map);
+    let userMarker = null;
+    let userCoords = null;
+
+    const statusMsg = document.getElementById('status-msg');
+    const gatesList = document.getElementById('gates-list');
+    const radiusSelect = document.getElementById('radius-select');
+
+    function setMsg(text) { statusMsg.textContent = text; }
+
+    function timeAgo(iso) {
+      const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+      if (s < 60) return `${s}s ago`;
+      if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+      return `${Math.floor(s / 3600)}h ago`;
+    }
+
+    function badgeColor(status) {
+      if (status === 'open') return '#22c55e';
+      if (status === 'closing') return '#f59e0b';
+      if (status === 'closed') return '#ef4444';
+      return '#94a3b8';
+    }
+
+    async function loadGates(lat, lng) {
+      const radiusM = Number(radiusSelect.value);
+      setMsg('Loading nearby gates...');
+
+      const { data, error } = await supabase.rpc('get_nearby_gates', {
+        user_lat: lat,
+        user_lng: lng,
+        radius_m: radiusM
+      });
+
+      if (error) return setMsg(`Error: ${error.message}`);
+
+      markersLayer.clearLayers();
+      gatesList.innerHTML = '';
+
+      if (!data || data.length === 0) {
+        setMsg(`No gates found within ${radiusM / 1000} km.`);
+        return;
+      }
+
+      data.forEach((g) => {
+        L.circleMarker([g.lat, g.lng], {
+          radius: 9,
+          weight: 2,
+          color: badgeColor(g.status),
+          fillColor: badgeColor(g.status),
+          fillOpacity: 0.75
+        })
+          .bindPopup(`<b>${g.name}</b><br>Status: ${g.status}<br>${(g.distance_m / 1000).toFixed(2)} km away`)
+          .addTo(markersLayer);
+
+        const withinRange = g.distance_m <= 300;
+        const card = document.createElement('div');
+        card.className = 'gate';
+        card.innerHTML = `
+          <div class="gate-top">
+            <strong>${g.name}</strong>
+            <span class="badge ${g.status}">${g.status}</span>
+          </div>
+          <div class="meta">${g.line_info || 'Rail line'} · ${(g.distance_m / 1000).toFixed(2)} km away · ${timeAgo(g.updated_at)}</div>
+          <div class="actions">
+            <button data-state="open">Open</button>
+            <button data-state="closing">Closing</button>
+            <button data-state="closed">Closed</button>
+          </div>
+          ${withinRange ? '' : '<div class="meta">Reporting requires being within 300 m of the gate.</div>'}
+        `;
+
+        card.querySelectorAll('button[data-state]').forEach((btn) => {
+          btn.addEventListener('click', () => submitReport(g.id, btn.dataset.state));
+        });
+
+        gatesList.appendChild(card);
+      });
+
+      setMsg(`Loaded ${data.length} gate(s) within ${radiusM / 1000} km.`);
+    }
+
+    async function submitReport(gateId, state) {
+      if (!userCoords) return setMsg('Tap "Use My GPS" first to verify your 300 m range.');
+      setMsg(`Submitting "${state}"...`);
+
+      const { data, error } = await supabase.rpc('submit_gate_report', {
+        p_gate_id: gateId,
+        p_state: state,
+        p_lat: userCoords.lat,
+        p_lng: userCoords.lng
+      });
+
+      if (error) return setMsg(`Report error: ${error.message}`);
+      if (!data?.ok) return setMsg(data?.error || 'Could not submit report.');
+
+      setMsg(`Updated to ${state} (${data.distance_m} m from gate).`);
+      await loadGates(userCoords.lat, userCoords.lng);
+    }
+
+    function requestGps() {
+      if (!navigator.geolocation) return setMsg('Geolocation not supported on this browser.');
+      setMsg('Getting GPS fix...');
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          if (userMarker) map.removeLayer(userMarker);
+          userMarker = L.circleMarker([userCoords.lat, userCoords.lng], {
+            radius: 7,
+            weight: 2,
+            color: '#ffffff',
+            fillColor: '#38bdf8',
+            fillOpacity: 1
+          }).bindPopup('You are here').addTo(map);
+
+          map.setView([userCoords.lat, userCoords.lng], 13);
+          await loadGates(userCoords.lat, userCoords.lng);
+        },
+        (err) => setMsg(`GPS error: ${err.message}`),
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    document.getElementById('locate-btn').addEventListener('click', requestGps);
+    radiusSelect.addEventListener('change', () => {
+      if (userCoords) loadGates(userCoords.lat, userCoords.lng);
+    });
+
+    supabase
+      .channel('gates-live')
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'gates' }, () => {
+        if (userCoords) loadGates(userCoords.lat, userCoords.lng);
+      })
+      .subscribe();
+  </script>
+</body>
+</html>
