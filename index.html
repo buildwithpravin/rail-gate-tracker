@@ -2,66 +2,127 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Rail Gate Tracker (Live ETA)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Rail Gate Tracker</title>
   <meta name="theme-color" content="#0a1428" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
-    :root { --bg: #0a1428; --card: #12213d; --text: #f4f7fb; --muted: #9fb0cc; --accent: #f5b700; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
-    header { padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #22355c; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: 1.05rem; }
+    :root {
+      --bg: #0a1428;
+      --card: #12213d;
+      --surface: rgba(10, 20, 40, 0.92);
+      --text: #f4f7fb;
+      --muted: #9fb0cc;
+      --accent: #f5b700;
+      --border: #243963;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); overflow: hidden; }
+
+    .app { display: flex; flex-direction: column; height: 100dvh; }
+    .map-wrap { position: relative; flex: 1 1 54%; min-height: 260px; }
+    #map { width: 100%; height: 100%; touch-action: none; }
+
+    /* Google-Maps-style floating controls */
+    .hud-top {
+      position: absolute; top: 12px; left: 12px; right: 12px; z-index: 500;
+      display: flex; gap: 8px; align-items: center; pointer-events: none;
+    }
+    .hud-pill {
+      pointer-events: auto;
+      background: var(--surface); backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.12); border-radius: 999px;
+      padding: 8px 14px; display: flex; align-items: center; gap: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .hud-title { font-size: 0.92rem; font-weight: 700; white-space: nowrap; }
+    .hud-sub { font-size: 0.76rem; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+
+    .hud-actions {
+      position: absolute; right: 12px; bottom: 14px; z-index: 500;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .fab {
+      width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.14);
+      background: var(--surface); color: var(--text); font-weight: 700; font-size: 0.78rem;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.38); cursor: pointer; display: grid; place-items: center;
+    }
+    .fab.primary { background: var(--accent); color: #0a1428; border: 0; }
+
+    /* Bottom sheet */
+    .sheet {
+      flex: 0 0 46%; background: var(--bg); border-top: 1px solid var(--border);
+      border-radius: 18px 18px 0 0; margin-top: -12px; z-index: 600;
+      display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 -10px 30px rgba(0,0,0,0.45);
+    }
+    .sheet-bar {
+      padding: 10px 14px; display: flex; justify-content: space-between; align-items: center;
+      gap: 8px; border-bottom: 1px solid #1b2d4f; flex-wrap: wrap;
+    }
     .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    select, button { border: 0; border-radius: 8px; padding: 9px 11px; font-weight: 600; cursor: pointer; }
-    select { background: #1d335c; color: var(--text); }
-    .btn-primary { background: var(--accent); color: #0a1428; }
-    .btn-secondary { background: #1d335c; color: var(--text); }
-    #map { height: 44vh; width: 100%; }
-    .panel { padding: 14px; display: grid; gap: 12px; }
-    .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .toggle { display: flex; align-items: center; gap: 6px; font-size: 0.84rem; color: var(--muted); }
-    .gate { background: var(--card); border: 1px solid #243963; border-radius: 12px; padding: 12px; }
-    .gate-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-    .pills { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.74rem; text-transform: uppercase; font-weight: 700; }
+    select, button.chip {
+      border: 1px solid var(--border); border-radius: 999px; padding: 6px 11px;
+      background: var(--card); color: var(--text); font-size: 0.8rem; font-weight: 600; cursor: pointer;
+    }
+    .toggle { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); }
+
+    .gates-scroll {
+      flex: 1; overflow-y: auto; padding: 12px 14px 18px; display: grid; gap: 10px;
+      -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    }
+    .gate { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
+    .gate-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+    .pills { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    .badge { padding: 4px 9px; border-radius: 999px; font-size: 0.73rem; font-weight: 700; white-space: nowrap; }
     .open { background: #14532d; color: #bbf7d0; }
     .closing { background: #78350f; color: #fde68a; }
     .closed { background: #7f1d1d; color: #fecaca; }
-    .unknown { background: #334155; color: #e2e8f0; }
     .src { background: #1e3a5f; color: #bae6fd; }
-    .meta { color: var(--muted); font-size: 0.83rem; margin-top: 5px; }
-    #status-msg { font-size: 0.88rem; color: var(--accent); min-height: 1.2em; }
-    .safety { color: var(--muted); font-size: 0.78rem; border-top: 1px solid #22355c; padding-top: 10px; }
+    .meta { color: var(--muted); font-size: 0.82rem; margin-top: 6px; }
+    .safety { color: var(--muted); font-size: 0.74rem; padding: 2px 0 6px; }
+
+    /* Crisp modern Carto tiles */
+    .leaflet-tile-pane { filter: saturate(1.08) contrast(1.03); }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Rail Gate Tracker</h1>
-    <div class="controls">
-      <select id="radius-select" aria-label="Search radius">
-        <option value="10000">10 km</option>
-        <option value="25000" selected>25 km</option>
-        <option value="50000">50 km</option>
-      </select>
-      <button id="search-area-btn" class="btn-secondary">Search Area</button>
-      <button id="locate-btn" class="btn-primary">My GPS</button>
-    </div>
-  </header>
+  <div class="app">
+    <div class="map-wrap">
+      <div class="hud-top">
+        <div class="hud-pill">
+          <span class="hud-title">Rail Gates</span>
+          <span id="status-msg" class="hud-sub">Loading corridor...</span>
+        </div>
+      </div>
 
-  <div id="map"></div>
+      <div id="map"></div>
 
-  <div class="panel">
-    <div class="bar">
-      <div id="status-msg">Computing corridor ETA predictions...</div>
-      <label class="toggle">
-        <input type="checkbox" id="auto-search" checked />
-        Auto-search on move
-      </label>
+      <div class="hud-actions">
+        <button id="search-area-btn" class="fab" title="Search this area">Area</button>
+        <button id="locate-btn" class="fab primary" title="My GPS">GPS</button>
+      </div>
     </div>
-    <div id="gates-list"></div>
-    <div class="safety">Predicted from corridor schedules/ETAs (not an official Indian Railways boom sensor). Always obey physical signals, sirens, and gatekeepers.</div>
+
+    <section class="sheet">
+      <div class="sheet-bar">
+        <div class="controls">
+          <select id="radius-select" aria-label="Search radius">
+            <option value="10000">10 km</option>
+            <option value="25000" selected>25 km</option>
+            <option value="50000">50 km</option>
+          </select>
+          <button id="map-style-btn" class="chip" type="button">Maps View</button>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="auto-search" checked />
+          Auto-search
+        </label>
+      </div>
+
+      <div id="gates-list" class="gates-scroll"></div>
+    </section>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -70,18 +131,16 @@
 
     const SUPABASE_URL = 'https://mrhlwklbnayftahdyxmj.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_TKRtCn5psHe63EHALOfIyA_fEkdbszE';
-    // Optional: set to your Cloudflare Worker URL to merge live train delays
     const TRAIN_PROXY_URL = '';
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-    // Corridor anchors (approx km along Thrissur-Guruvayur branch)
     const ANCHORS = {
-      GUV: { lat: 10.594, lng: 76.040, km: 0 },
-      TCR: { lat: 10.516, lng: 76.206, km: 23.5 }
+      GUV: { lat: 10.594, lng: 76.040 },
+      TCR: { lat: 10.516, lng: 76.206 }
     };
 
-    // Baseline recurring corridor windows (minutes from 00:00 IST) - tune to exact local trains
+    // Recurring corridor windows (minutes from 00:00 IST)
     const CORRIDOR_WINDOWS = [
       { train: '56044', dir: 'GUV->TCR', depMin: 6 * 60 + 15, durMin: 45 },
       { train: '56043', dir: 'TCR->GUV', depMin: 7 * 60 + 30, durMin: 45 },
@@ -93,22 +152,48 @@
       { train: '56047', dir: 'TCR->GUV', depMin: 20 * 60 + 45, durMin: 45 }
     ];
 
-    const map = L.map('map').setView([10.59, 76.12], 11);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap'
-    }).addTo(map);
+    const map = L.map('map', {
+      center: [10.61, 76.12],
+      zoom: 12,
+      zoomControl: false,
+      inertia: true,
+      inertiaDeceleration: 2600,
+      inertiaMaxSpeed: 2200,
+      wheelPxPerZoomLevel: 120,
+      zoomSnap: 0.25,
+      zoomDelta: 0.5,
+      bounceAtZoomLimits: true
+    });
+
+    const TILE_LAYERS = {
+      maps: L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        subdomains: 'abcd',
+        maxZoom: 20,
+        attribution: '&copy; OSM &copy; CARTO'
+      }),
+      clean: L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+        subdomains: 'abcd',
+        maxZoom: 20,
+        attribution: '&copy; OSM &copy; CARTO'
+      })
+    };
+
+    let currentLayer = TILE_LAYERS.maps.addTo(map);
+    let useClean = false;
 
     const markersLayer = L.layerGroup().addTo(map);
     let pinMarker = null;
     let activeCoords = map.getCenter();
     let moveTimer = null;
-    let liveDelays = {}; // { [trainNo]: delayMin }
+    let renderRaf = null;
+    let lastGates = [];
+    let liveDelays = {};
 
     const statusMsg = document.getElementById('status-msg');
     const gatesList = document.getElementById('gates-list');
     const radiusSelect = document.getElementById('radius-select');
     const autoSearch = document.getElementById('auto-search');
+    const mapStyleBtn = document.getElementById('map-style-btn');
 
     function setMsg(text) { statusMsg.textContent = text; }
 
@@ -118,6 +203,15 @@
       return ist.getHours() * 60 + ist.getMinutes() + ist.getSeconds() / 60;
     }
 
+    function formatDuration(mins) {
+      const total = Math.max(0, Math.round(mins));
+      const h = Math.floor(total / 60);
+      const m = total % 60;
+      if (h === 0) return `${m} min`;
+      if (m === 0) return `${h} hr`;
+      return `${h} hr ${m} min`;
+    }
+
     function progressAlongCorridor(lat, lng) {
       const denom = (ANCHORS.TCR.lat - ANCHORS.GUV.lat) ** 2 + (ANCHORS.TCR.lng - ANCHORS.GUV.lng) ** 2;
       const t = ((lat - ANCHORS.GUV.lat) * (ANCHORS.TCR.lat - ANCHORS.GUV.lat) +
@@ -125,50 +219,109 @@
       return Math.max(0, Math.min(1, t));
     }
 
-    function predictGate(gate) {
+    function predictNextGate(gate) {
       const tGate = progressAlongCorridor(gate.lat, gate.lng);
       const nowMin = istMinutesNow();
-      let best = null;
+      const DAY = 24 * 60;
 
+      let best = null;
       for (const w of CORRIDOR_WINDOWS) {
         const delay = Number(liveDelays[w.train] || 0);
-        const start = w.depMin + delay;
         const frac = w.dir === 'GUV->TCR' ? tGate : (1 - tGate);
-        const passMin = start + frac * w.durMin;
-        const delta = passMin - nowMin; // + => minutes until pass, - => minutes since pass
+        const basePass = w.depMin + delay + frac * w.durMin;
 
-        if (delta >= -2 && delta <= 25) {
-          if (!best || Math.abs(delta) < Math.abs(best.delta)) {
+        // Check today, tomorrow (wrap-around), and just-passed (-2 min)
+        for (const offset of [-DAY, 0, DAY]) {
+          const passMin = basePass + offset;
+          const delta = passMin - nowMin;
+          if (delta >= -2 && (!best || delta < best.delta)) {
             best = { train: w.train, dir: w.dir, delta, live: w.train in liveDelays };
           }
         }
       }
 
       if (!best) {
-        return { state: 'open', label: 'Open (clear window)', detail: 'No train ETA within 25m', live: false };
+        return { state: 'open', badge: 'Open', detail: 'Schedule unavailable', live: false };
       }
       if (best.delta <= 1.5) {
-        return { state: 'closed', label: 'Likely Closed', detail: `Train ${best.train} (${best.dir}) passing now`, live: best.live };
+        return {
+          state: 'closed',
+          badge: 'Likely Closed',
+          detail: `Train ${best.train} (${best.dir}) passing now`,
+          live: best.live
+        };
       }
-      if (best.delta <= 6) {
-        return { state: 'closing', label: `Closing in ~${Math.ceil(best.delta)}m`, detail: `Train ${best.train} (${best.dir})`, live: best.live };
-      }
-      return { state: 'open', label: `Open · ETA ${Math.round(best.delta)}m`, detail: `Next: ${best.train} (${best.dir})`, live: best.live };
+      return {
+        state: best.delta <= 10 ? 'closing' : 'open',
+        badge: `Closing in ${formatDuration(best.delta)}`,
+        detail: `Next: Train ${best.train} (${best.dir})`,
+        live: best.live
+      };
     }
 
     function badgeColor(state) {
-      if (state === 'open') return '#22c55e';
-      if (state === 'closing') return '#f59e0b';
-      if (state === 'closed') return '#ef4444';
-      return '#94a3b8';
+      if (state === 'open') return '#16a34a';
+      if (state === 'closing') return '#d97706';
+      if (state === 'closed') return '#dc2626';
+      return '#64748b';
     }
 
     function setReferencePin(lat, lng, label) {
       activeCoords = { lat, lng };
       if (pinMarker) map.removeLayer(pinMarker);
       pinMarker = L.circleMarker([lat, lng], {
-        radius: 7, weight: 2, color: '#ffffff', fillColor: '#38bdf8', fillOpacity: 1
+        radius: 7, weight: 2.5, color: '#0f172a', fillColor: '#2563eb', fillOpacity: 1
       }).bindPopup(label).addTo(map);
+    }
+
+    function renderGates(data) {
+      if (renderRaf) cancelAnimationFrame(renderRaf);
+      renderRaf = requestAnimationFrame(() => {
+        markersLayer.clearLayers();
+        gatesList.innerHTML = '';
+
+        const radiusKm = Number(radiusSelect.value) / 1000;
+        if (!data || data.length === 0) {
+          setMsg(`0 gates in ${radiusKm} km`);
+          gatesList.innerHTML = `<div class="safety">No gates in ${radiusKm} km. Drag the map or tap Area.</div>`;
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+
+        data.forEach((g) => {
+          const pred = predictNextGate(g);
+          const col = badgeColor(pred.state);
+
+          L.circleMarker([g.lat, g.lng], {
+            radius: 8, weight: 2, color: '#ffffff', fillColor: col, fillOpacity: 0.92
+          })
+            .bindPopup(`<b>${g.name}</b><br>${pred.badge}<br>${pred.detail}`)
+            .addTo(markersLayer);
+
+          const card = document.createElement('div');
+          card.className = 'gate';
+          card.innerHTML = `
+            <div class="gate-top">
+              <strong>${g.name}</strong>
+              <div class="pills">
+                <span class="badge src">${pred.live ? 'Live' : 'ETA'}</span>
+                <span class="badge ${pred.state}">${pred.badge}</span>
+              </div>
+            </div>
+            <div class="meta">${g.line_info || 'Rail line'} · ${(g.distance_m / 1000).toFixed(2)} km · ${pred.detail}</div>
+          `;
+          frag.appendChild(card);
+        });
+
+        const footer = document.createElement('div');
+        footer.className = 'safety';
+        footer.textContent = 'ETA predictions from corridor schedules (no crowdsourced reporting). Always obey physical signals and gatekeepers.';
+        frag.appendChild(footer);
+
+        gatesList.appendChild(frag);
+        setMsg(`${data.length} gates · ${radiusKm} km`);
+      });
     }
 
     async function fetchLiveDelays() {
@@ -182,7 +335,7 @@
     async function loadGates(lat, lng) {
       const radiusM = Number(radiusSelect.value);
       activeCoords = { lat, lng };
-      setMsg('Loading gates & calculating ETAs...');
+      setMsg('Updating gates...');
 
       const { data, error } = await supabase.rpc('get_nearby_gates', {
         user_lat: lat,
@@ -191,83 +344,58 @@
       });
 
       if (error) return setMsg(`Error: ${error.message}`);
-
-      markersLayer.clearLayers();
-      gatesList.innerHTML = '';
-
-      if (!data || data.length === 0) {
-        setMsg(`No gates found within ${radiusM / 1000} km.`);
-        return;
-      }
-
-      data.forEach((g) => {
-        const pred = predictGate(g);
-        const col = badgeColor(pred.state);
-
-        L.circleMarker([g.lat, g.lng], {
-          radius: 9, weight: 2, color: col, fillColor: col, fillOpacity: 0.82
-        })
-          .bindPopup(`<b>${g.name}</b><br>${pred.label}<br>${pred.detail}`)
-          .addTo(markersLayer);
-
-        const card = document.createElement('div');
-        card.className = 'gate';
-        card.innerHTML = `
-          <div class="gate-top">
-            <strong>${g.name}</strong>
-            <div class="pills">
-              <span class="badge src">${pred.live ? 'Live Delay' : 'Schedule ETA'}</span>
-              <span class="badge ${pred.state}">${pred.label}</span>
-            </div>
-          </div>
-          <div class="meta">${g.line_info || 'Rail line'} · ${(g.distance_m / 1000).toFixed(2)} km · ${pred.detail}</div>
-        `;
-        gatesList.appendChild(card);
-      });
-
-      setMsg(`${data.length} gate(s) · ${TRAIN_PROXY_URL ? 'Live delay overlay active' : 'Schedule-ETA mode (no API key)'}`);
+      lastGates = data || [];
+      renderGates(lastGates);
     }
 
     function searchMapCenter() {
       const c = map.getCenter();
-      setReferencePin(c.lat, c.lng, 'Map search center');
+      setReferencePin(c.lat, c.lng, 'Search center');
       loadGates(c.lat, c.lng);
     }
 
     map.on('click', (e) => {
-      setReferencePin(e.latlng.lat, e.latlng.lng, 'Selected location');
+      setReferencePin(e.latlng.lat, e.latlng.lng, 'Selected pin');
       loadGates(e.latlng.lat, e.latlng.lng);
     });
 
     map.on('moveend', () => {
       if (!autoSearch.checked) return;
       clearTimeout(moveTimer);
-      moveTimer = setTimeout(searchMapCenter, 350);
+      moveTimer = setTimeout(searchMapCenter, 300);
+    });
+
+    mapStyleBtn.addEventListener('click', () => {
+      useClean = !useClean;
+      map.removeLayer(currentLayer);
+      currentLayer = (useClean ? TILE_LAYERS.clean : TILE_LAYERS.maps).addTo(map);
+      mapStyleBtn.textContent = useClean ? 'Minimal View' : 'Maps View';
     });
 
     document.getElementById('search-area-btn').addEventListener('click', searchMapCenter);
     radiusSelect.addEventListener('change', () => loadGates(activeCoords.lat, activeCoords.lng));
 
     document.getElementById('locate-btn').addEventListener('click', () => {
-      if (!navigator.geolocation) return setMsg('Geolocation not supported.');
+      if (!navigator.geolocation) return setMsg('GPS unavailable');
+      setMsg('Locating...');
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           const { latitude, longitude } = pos.coords;
-          setReferencePin(latitude, longitude, 'My GPS location');
-          map.setView([latitude, longitude], 12);
+          setReferencePin(latitude, longitude, 'My GPS');
+          map.flyTo([latitude, longitude], 13, { duration: 0.7 });
           await loadGates(latitude, longitude);
         },
-        (err) => setMsg(`GPS error: ${err.message}`),
+        (err) => setMsg(`GPS: ${err.message}`),
         { enableHighAccuracy: true, timeout: 10000 }
       );
     });
 
     await fetchLiveDelays();
     searchMapCenter();
-    setInterval(async () => {
-      if (document.visibilityState === 'visible') {
-        await fetchLiveDelays();
-        loadGates(activeCoords.lat, activeCoords.lng);
+
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && lastGates.length) {
+        renderGates(lastGates);
       }
     }, 60000);
 
