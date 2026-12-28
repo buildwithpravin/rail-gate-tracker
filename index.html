@@ -83,8 +83,7 @@
     .meta { color: var(--muted); font-size: 0.82rem; margin-top: 6px; }
     .safety { color: var(--muted); font-size: 0.74rem; padding: 2px 0 6px; }
 
-    /* Crisp modern Carto tiles */
-    .leaflet-tile-pane { filter: saturate(1.08) contrast(1.03); }
+    .leaflet-tile-pane { filter: saturate(1.06) contrast(1.02); }
   </style>
 </head>
 <body>
@@ -113,7 +112,7 @@
             <option value="25000" selected>25 km</option>
             <option value="50000">50 km</option>
           </select>
-          <button id="map-style-btn" class="chip" type="button">Maps View</button>
+          <button id="map-style-btn" class="chip" type="button">OSM View</button>
         </div>
         <label class="toggle">
           <input type="checkbox" id="auto-search" checked />
@@ -166,15 +165,13 @@
     });
 
     const TILE_LAYERS = {
-      maps: L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        subdomains: 'abcd',
-        maxZoom: 20,
-        attribution: '&copy; OSM &copy; CARTO'
+      maps: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 19,
+        attribution: '&copy; Esri &copy; OpenStreetMap contributors'
       }),
-      clean: L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-        subdomains: 'abcd',
-        maxZoom: 20,
-        attribution: '&copy; OSM &copy; CARTO'
+      clean: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
       })
     };
 
@@ -230,7 +227,6 @@
         const frac = w.dir === 'GUV->TCR' ? tGate : (1 - tGate);
         const basePass = w.depMin + delay + frac * w.durMin;
 
-        // Check today, tomorrow (wrap-around), and just-passed (-2 min)
         for (const offset of [-DAY, 0, DAY]) {
           const passMin = basePass + offset;
           const delta = passMin - nowMin;
@@ -369,7 +365,7 @@
       useClean = !useClean;
       map.removeLayer(currentLayer);
       currentLayer = (useClean ? TILE_LAYERS.clean : TILE_LAYERS.maps).addTo(map);
-      mapStyleBtn.textContent = useClean ? 'Minimal View' : 'Maps View';
+      mapStyleBtn.textContent = useClean ? 'Street View' : 'OSM View';
     });
 
     document.getElementById('search-area-btn').addEventListener('click', searchMapCenter);
