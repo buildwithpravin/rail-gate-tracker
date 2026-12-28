@@ -1,5 +1,5 @@
-const CACHE_NAME = 'rail-gate-tracker-v1';
-const SHELL_ASSETS = ['./', './index.html', './manifest.json'];
+const CACHE_NAME = 'rail-gate-tracker-v3';
+const SHELL_ASSETS = ['./', './index.html', './manifest.json', './corridors.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,10 +22,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  const isSameOrigin = url.origin === self.location.origin;
-
-  // Never cache Supabase RPC/Realtime or live map tiles aggressively in SW
-  if (!isSameOrigin) return;
+  if (url.origin !== self.location.origin) return;
 
   event.respondWith(
     fetch(request)
