@@ -16,18 +16,24 @@
     select { background: #1d335c; color: var(--text); }
     .btn-primary { background: var(--accent); color: #0a1428; }
     .btn-secondary { background: #1d335c; color: var(--text); }
-    #map { height: 46vh; width: 100%; }
+    #map { height: 44vh; width: 100%; }
     .panel { padding: 14px; display: grid; gap: 12px; }
     .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .toggle { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+    .toggles { display: flex; gap: 12px; flex-wrap: wrap; }
+    .toggle { display: flex; align-items: center; gap: 6px; font-size: 0.84rem; color: var(--muted); }
     .gate { background: var(--card); border: 1px solid #243963; border-radius: 12px; padding: 12px; }
-    .gate-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; text-transform: uppercase; font-weight: 700; }
+    .gate.is-stale { opacity: 0.72; border-style: dashed; }
+    .gate-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .pills { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.74rem; text-transform: uppercase; font-weight: 700; }
     .open { background: #14532d; color: #bbf7d0; }
     .closing { background: #78350f; color: #fde68a; }
     .closed { background: #7f1d1d; color: #fecaca; }
     .unknown { background: #334155; color: #e2e8f0; }
-    .meta { color: var(--muted); font-size: 0.84rem; margin-top: 4px; }
+    .ttl-fresh { background: #0f766e; color: #ccfbf1; }
+    .ttl-aging { background: #713f12; color: #fef08a; }
+    .ttl-stale { background: #3f3f46; color: #e4e4e7; }
+    .meta { color: var(--muted); font-size: 0.83rem; margin-top: 5px; }
     .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
     .actions button { background: #1d335c; color: var(--text); }
     #status-msg { font-size: 0.88rem; color: var(--accent); min-height: 1.2em; }
@@ -53,13 +59,19 @@
   <div class="panel">
     <div class="bar">
       <div id="status-msg">Pan map or tap "Search Area" to inspect gates.</div>
-      <label class="toggle">
-        <input type="checkbox" id="auto-search" checked />
-        Auto-search on move
-      </label>
+      <div class="toggles">
+        <label class="toggle">
+          <input type="checkbox" id="auto-search" checked />
+          Auto-search on move
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="decay-stale" checked />
+          Expire &gt;20m as unknown
+        </label>
+      </div>
     </div>
     <div id="gates-list"></div>
-    <div class="safety">Crowdsourced status only (geofence disabled for testing). Always obey physical railway signals, sirens, and gatekeepers.</div>
+    <div class="safety">Crowdsourced status only (300 m geofence to report). Always obey physical railway signals, sirens, and gatekeepers.</div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -69,6 +81,9 @@
     const SUPABASE_URL = 'https://mrhlwklbnayftahdyxmj.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_TKRtCn5psHe63EHALOfIyA_fEkdbszE';
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const TTL_FRESH_SEC = 5 * 60;
+    const TTL_STALE_SEC = 20 * 60;
 
     const map = L.map('map').setView([10.64, 76.12], 12);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -80,19 +95,33 @@
     let pinMarker = null;
     let activeCoords = map.getCenter();
     let moveTimer = null;
+    let lastGates = [];
 
     const statusMsg = document.getElementById('status-msg');
     const gatesList = document.getElementById('gates-list');
     const radiusSelect = document.getElementById('radius-select');
     const autoSearch = document.getElementById('auto-search');
+    const decayStale = document.getElementById('decay-stale');
 
     function setMsg(text) { statusMsg.textContent = text; }
 
-    function timeAgo(iso) {
-      const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-      if (s < 60) return `${s}s ago`;
-      if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-      return `${Math.floor(s / 3600)}h ago`;
+    function ageSeconds(iso) {
+      if (!iso) return Infinity;
+      return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    }
+
+    function timeAgo(sec) {
+      if (!Number.isFinite(sec)) return 'never reported';
+      if (sec < 60) return `${sec}s ago`;
+      if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+      return `${Math.floor(sec / 3600)}h ago`;
+    }
+
+    function freshnessMeta(sec) {
+      if (!Number.isFinite(sec)) return { label: 'No report', cls: 'ttl-stale', isStale: true };
+      if (sec <= TTL_FRESH_SEC) return { label: 'Fresh', cls: 'ttl-fresh', isStale: false };
+      if (sec <= TTL_STALE_SEC) return { label: 'Aging', cls: 'ttl-aging', isStale: false };
+      return { label: 'Stale', cls: 'ttl-stale', isStale: true };
     }
 
     function badgeColor(status) {
@@ -114,6 +143,64 @@
       }).bindPopup(label).addTo(map);
     }
 
+    function renderGates(data) {
+      markersLayer.clearLayers();
+      gatesList.innerHTML = '';
+
+      const radiusKm = Number(radiusSelect.value) / 1000;
+      if (!data || data.length === 0) {
+        setMsg(`No gates found within ${radiusKm} km.`);
+        return;
+      }
+
+      data.forEach((g) => {
+        const sec = ageSeconds(g.updated_at);
+        const ttl = freshnessMeta(sec);
+        const effectiveStatus = (decayStale.checked && ttl.isStale) ? 'unknown' : g.status;
+        const withinRange = g.distance_m <= 300;
+
+        L.circleMarker([g.lat, g.lng], {
+          radius: 9,
+          weight: 2,
+          color: badgeColor(effectiveStatus),
+          fillColor: badgeColor(effectiveStatus),
+          fillOpacity: ttl.isStale ? 0.35 : 0.8
+        })
+          .bindPopup(`<b>${g.name}</b><br>Status: ${effectiveStatus} (${ttl.label})<br>${(g.distance_m / 1000).toFixed(2)} km from pin`)
+          .addTo(markersLayer);
+
+        const card = document.createElement('div');
+        card.className = `gate${ttl.isStale ? ' is-stale' : ''}`;
+        card.innerHTML = `
+          <div class="gate-top">
+            <strong>${g.name}</strong>
+            <div class="pills">
+              <span class="badge ${ttl.cls}">${ttl.label}</span>
+              <span class="badge ${effectiveStatus}">${effectiveStatus}</span>
+            </div>
+          </div>
+          <div class="meta">
+            ${g.line_info || 'Rail line'} · ${(g.distance_m / 1000).toFixed(2)} km · ${timeAgo(sec)}
+            ${decayStale.checked && ttl.isStale && g.status !== 'unknown' ? ` · last: ${g.status}` : ''}
+          </div>
+          <div class="actions">
+            <button data-state="open">Open</button>
+            <button data-state="closing">Closing</button>
+            <button data-state="closed">Closed</button>
+          </div>
+          ${withinRange ? '' : '<div class="meta">Move within 300 m of this gate to report.</div>'}
+        `;
+
+        card.querySelectorAll('button[data-state]').forEach((btn) => {
+          btn.addEventListener('click', () => submitReport(g.id, btn.dataset.state));
+        });
+
+        gatesList.appendChild(card);
+      });
+
+      setMsg(`Loaded ${data.length} gate(s) within ${radiusKm} km.`);
+    }
+
     async function loadGates(lat, lng) {
       const radiusM = Number(radiusSelect.value);
       activeCoords = { lat, lng };
@@ -126,49 +213,8 @@
       });
 
       if (error) return setMsg(`Error: ${error.message}`);
-
-      markersLayer.clearLayers();
-      gatesList.innerHTML = '';
-
-      if (!data || data.length === 0) {
-        setMsg(`No gates found within ${radiusM / 1000} km of (${lat.toFixed(4)}, ${lng.toFixed(4)}).`);
-        return;
-      }
-
-      data.forEach((g) => {
-        L.circleMarker([g.lat, g.lng], {
-          radius: 9,
-          weight: 2,
-          color: badgeColor(g.status),
-          fillColor: badgeColor(g.status),
-          fillOpacity: 0.75
-        })
-          .bindPopup(`<b>${g.name}</b><br>Status: ${g.status}<br>${(g.distance_m / 1000).toFixed(2)} km from pin`)
-          .addTo(markersLayer);
-
-        const card = document.createElement('div');
-        card.className = 'gate';
-        card.innerHTML = `
-          <div class="gate-top">
-            <strong>${g.name}</strong>
-            <span class="badge ${g.status}">${g.status}</span>
-          </div>
-          <div class="meta">${g.line_info || 'Rail line'} · ${(g.distance_m / 1000).toFixed(2)} km from pin · ${timeAgo(g.updated_at)}</div>
-          <div class="actions">
-            <button data-state="open">Open</button>
-            <button data-state="closing">Closing</button>
-            <button data-state="closed">Closed</button>
-          </div>
-        `;
-
-        card.querySelectorAll('button[data-state]').forEach((btn) => {
-          btn.addEventListener('click', () => submitReport(g.id, btn.dataset.state));
-        });
-
-        gatesList.appendChild(card);
-      });
-
-      setMsg(`Loaded ${data.length} gate(s) within ${radiusM / 1000} km.`);
+      lastGates = data || [];
+      renderGates(lastGates);
     }
 
     async function submitReport(gateId, state) {
@@ -183,7 +229,7 @@
       if (error) return setMsg(`Report error: ${error.message}`);
       if (!data?.ok) return setMsg(data?.error || 'Could not submit report.');
 
-      setMsg(`Updated to ${state}.`);
+      setMsg(`Updated to ${state} (${data.distance_m} m from gate).`);
       await loadGates(activeCoords.lat, activeCoords.lng);
     }
 
@@ -206,6 +252,7 @@
 
     document.getElementById('search-area-btn').addEventListener('click', searchMapCenter);
     radiusSelect.addEventListener('change', () => loadGates(activeCoords.lat, activeCoords.lng));
+    decayStale.addEventListener('change', () => renderGates(lastGates));
 
     document.getElementById('locate-btn').addEventListener('click', () => {
       if (!navigator.geolocation) return setMsg('Geolocation not supported on this browser.');
